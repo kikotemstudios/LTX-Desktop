@@ -46,6 +46,19 @@ const IMAGE_ASPECT_RATIO_VALUE: Record<string, number> = {
   '21:9': 21 / 9,
 }
 
+/** Backend returns JSON `{ error: string }`; avoid showing raw JSON in the UI. */
+function parseBackendErrorResponse(text: string, fallback: string): string {
+  try {
+    const j = JSON.parse(text) as { error?: unknown }
+    if (typeof j?.error === 'string' && j.error.length > 0) {
+      return j.error
+    }
+  } catch {
+    // not JSON
+  }
+  return text || fallback
+}
+
 function getImageDimensions(settings: GenerationSettings): { width: number; height: number } {
   const shortSide = IMAGE_SHORT_SIDE_BY_RESOLUTION[settings.imageResolution]
   if (!shortSide) {
@@ -76,6 +89,8 @@ function getPhaseMessage(phase: string): string {
       return 'Loading model...'
     case 'encoding_text':
       return 'Encoding prompt...'
+    case 'warming_gpu':
+      return 'Starting GPU instance...'
     case 'inference':
       return 'Generating...'
     case 'downloading_output':
@@ -168,7 +183,18 @@ export function useGeneration(): UseGenerationReturn {
 
             let displayProgress = data.progress
             let statusMessage = getPhaseMessage(data.phase)
-            
+
+            // Slow tick while remote API / GPU may be cold-starting (orchestrator + Vast, etc.)
+            if (data.phase === 'warming_gpu') {
+              if (lastPhase !== 'warming_gpu') {
+                inferenceStartTime = Date.now()
+              }
+              const elapsed = (Date.now() - inferenceStartTime) / 1000
+              const bootEstimateSec = 180
+              const t = Math.min(elapsed / bootEstimateSec, 0.95)
+              displayProgress = 48 + Math.floor(t * 12)
+            }
+
             // Time-based interpolation during inference phase
             if (data.phase === 'inference') {
               if (lastPhase !== 'inference') {
@@ -213,7 +239,7 @@ export function useGeneration(): UseGenerationReturn {
 
       if (!response.ok) {
         const errorText = await response.text()
-        throw new Error(errorText || 'Generation failed')
+        throw new Error(parseBackendErrorResponse(errorText, 'Generation failed'))
       }
 
       const result = await response.json()
@@ -392,7 +418,7 @@ export function useGeneration(): UseGenerationReturn {
 
       if (!response.ok) {
         const errorText = await response.text()
-        throw new Error(errorText || 'Image generation failed')
+        throw new Error(parseBackendErrorResponse(errorText, 'Image generation failed'))
       }
 
       const result = await response.json()

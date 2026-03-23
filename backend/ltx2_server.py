@@ -1,4 +1,5 @@
 """FastAPI composition root for the LTX backend server."""
+import json
 import os
 import sys
 from typing import Any, cast
@@ -156,7 +157,26 @@ from services.gpu_info.gpu_info_impl import GpuInfoImpl
 
 migrate_legacy_models_layout(APP_DATA_DIR)
 
-LTX_API_BASE_URL = "https://api.ltx.video"
+
+def _resolve_ltx_api_base_url() -> str:
+  """Prefer LTX_API_BASE_URL env, then ltxApiBaseUrl in settings.json, then commercial default."""
+  env = os.environ.get("LTX_API_BASE_URL", "").strip()
+  if env:
+    return env.rstrip("/")
+  try:
+    if SETTINGS_FILE.exists():
+      data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+      for key in ("ltxApiBaseUrl", "ltx_api_base_url"):
+        raw = data.get(key)
+        if isinstance(raw, str) and raw.strip():
+          return raw.strip().rstrip("/")
+  except Exception:
+    logger.warning("Could not read ltxApiBaseUrl from settings file", exc_info=True)
+  return "https://api.ltx.video"
+
+
+LTX_API_BASE_URL = _resolve_ltx_api_base_url()
+logger.info("LTX API base URL: %s", LTX_API_BASE_URL)
 
 
 def _resolve_force_api_generations() -> bool:

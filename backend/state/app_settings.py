@@ -63,6 +63,7 @@ class AppSettings(SettingsBaseModel):
     use_torch_compile: bool = False
     load_on_startup: bool = False
     ltx_api_key: str = ""
+    ltx_api_base_url: str = ""
     user_prefers_ltx_api_video_generations: bool = False
     fal_api_key: str = ""
     use_local_text_encoder: bool = False

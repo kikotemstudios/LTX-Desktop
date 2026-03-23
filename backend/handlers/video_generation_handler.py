@@ -27,6 +27,7 @@ from server_utils.media_validation import (
     validate_image_file,
 )
 from services.interfaces import LTXAPIClient
+from services.ltx_api_client.ltx_api_client import LTXAPIClientError
 from state.app_state_types import AppState
 from state.app_settings import should_video_generate_with_ltx_api
 
@@ -440,7 +441,7 @@ class VideoGenerationHandler(StateHandlerBase):
                         api_key=api_key,
                         file_path=str(validated_image_path),
                     )
-                self._generation.update_progress("inference", 55, None, None)
+                self._generation.update_progress("warming_gpu", 48, None, None)
                 video_bytes = self._ltx_api_client.generate_audio_to_video(
                     api_key=api_key,
                     prompt=prompt,
@@ -466,7 +467,7 @@ class VideoGenerationHandler(StateHandlerBase):
                     api_key=api_key,
                     file_path=str(validated_image_path),
                 )
-                self._generation.update_progress("inference", 55, None, None)
+                self._generation.update_progress("warming_gpu", 48, None, None)
                 video_bytes = self._ltx_api_client.generate_image_to_video(
                     api_key=api_key,
                     prompt=prompt,
@@ -488,7 +489,7 @@ class VideoGenerationHandler(StateHandlerBase):
                     raise HTTPError(400, "INVALID_FORCED_API_DURATION")
 
                 generate_audio = self._parse_audio_flag(req.audio)
-                self._generation.update_progress("inference", 55, None, None)
+                self._generation.update_progress("warming_gpu", 48, None, None)
                 video_bytes = self._ltx_api_client.generate_text_to_video(
                     api_key=api_key,
                     prompt=prompt,
@@ -515,6 +516,9 @@ class VideoGenerationHandler(StateHandlerBase):
         except HTTPError as e:
             self._generation.fail_generation(e.detail)
             raise
+        except LTXAPIClientError as e:
+            self._generation.fail_generation(e.detail)
+            raise HTTPError(e.status_code, e.detail) from e
         except Exception as e:
             self._generation.fail_generation(str(e))
             if "cancelled" in str(e).lower():

@@ -258,11 +258,69 @@ class LTXAPIClientImpl:
 
         return storage_uri
 
+    def _format_ltx_api_generation_error(self, response: Any) -> str:
+        """Parse ltx-api JSON error bodies (e.g. gpu_provider_error) into a short user-facing string."""
+        raw = (response.text or "")[:8000]
+        rid = self._fmt_request_id(response)
+        code = getattr(response, "status_code", 0) or 0
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            snippet = (raw or "empty")[:500]
+            return f"LTX API generation failed ({code}): {snippet}{rid}"
+
+        if not isinstance(data, dict) or data.get("type") != "error":
+            snippet = (raw or "")[:500]
+            return f"LTX API generation failed ({code}): {snippet}{rid}"
+
+        err = data.get("error")
+        if not isinstance(err, dict):
+            snippet = (raw or "")[:500]
+            return f"LTX API generation failed ({code}): {snippet}{rid}"
+
+        etype = err.get("type", "")
+        msg = str(err.get("message", "") or "")
+        if etype == "gpu_provider_error":
+            return self._friendly_gpu_provider_message(msg) + rid
+        if msg:
+            return f"LTX API error ({code}): {msg}{rid}"
+        return f"LTX API generation failed ({code}){rid}"
+
+    @staticmethod
+    def _friendly_gpu_provider_message(message: str) -> str:
+        m = message.lower()
+        if "insufficient_credit" in m or "lacks credit" in m:
+            return (
+                "Cloud GPU (Vast.ai) has no credit on the API account. "
+                "Open https://cloud.vast.ai → Billing, add funds, then retry."
+            )
+        # Do NOT match generic "invalid"+"template": ltx-api embeds "(template_hash_id set=…)"
+        # in almost every Vast error, so that heuristic falsely blamed "template visibility".
+        if "invalid_args" in m:
+            return (
+                "Vast rejected the GPU instance request (invalid_args). "
+                "Common fixes on the API host: lower LTX_API_VAST_DISK_GB; keep "
+                "LTX_API_VAST_TEMPLATE_SEND_DISK=false; or clear LTX_API_VAST_TEMPLATE_HASH_ID "
+                "to use image-only create. Full message: "
+                f"{message}"
+            )
+        if "invalid template" in m or "template not found" in m or "unknown template" in m:
+            return (
+                "Cloud GPU template isn’t available to this Vast account (wrong hash or not shared). "
+                "Check LTX_API_VAST_TEMPLATE_HASH_ID / template visibility on Vast. Full message: "
+                f"{message}"
+            )
+        return f"Cloud GPU provider: {message}"
+
     def _extract_video_bytes(self, response: Any, api_key: str) -> bytes:
         rid = self._fmt_request_id(response)
         if response.status_code != 200:
-            err = response.text[:500] if response.text else "Unknown error"
-            raise RuntimeError(f"LTX API generation failed ({response.status_code}): {err}{rid}")
+            detail = self._format_ltx_api_generation_error(response)
+            raise LTXAPIClientError(
+                int(getattr(response, "status_code", 500) or 500),
+                detail,
+                stage="generation",
+            )
 
         content_type = str(response.headers.get("Content-Type", "")).lower()
         if "video" in content_type or "octet-stream" in content_type:
